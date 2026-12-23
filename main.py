@@ -16,8 +16,8 @@ import threading
 import datetime
 
 class BuildableAssemblyWaspReportGenerator:
-    list_of_contracts = ['RGI35', 'QIN05', 'QIN11', 'General Stock', 'All']
-    list_of_units = ['i2AX(BLK2) 616-12', 'i2DAS 910-02']
+    list_of_contracts = ['RGI35', 'QIN05', 'QIN11', 'RGI36', 'General Stock', 'All']
+    list_of_units = ['i2AX(BLK2) 616-12', 'i2DAS 910-02', 'i2ULS(BLK3) 610-10']
 
     home_dir = Path.home()
     target_folder = home_dir / "Documents" / "WASP Assembly Reports"
@@ -110,7 +110,12 @@ class BuildableAssemblyWaspReportGenerator:
         ttk.Checkbutton(options_frame, text="Include On-Order Quantity", variable=self.include_on_order).grid(row=0, column=1, sticky="w", padx=10)
 
         self.include_kitted = tk.BooleanVar()
-        ttk.Checkbutton(options_frame, text="Include Kitted Quantity", variable=self.include_kitted).grid(row=1, column=0, sticky="w")
+        ttk.Checkbutton(
+            options_frame,
+            text="Include Kitted Quantity",
+            variable=self.include_kitted,
+            command=self._toggle_kitted_settings,
+        ).grid(row=1, column=0, sticky="w")
 
         self.include_assembled = tk.BooleanVar()
         ttk.Checkbutton(options_frame, text="Include Assembled Quantity", variable=self.include_assembled).grid(row=1, column=1, sticky="w", padx=10)
@@ -120,12 +125,26 @@ class BuildableAssemblyWaspReportGenerator:
         settings_frame.grid(row=4, column=0, columnspan=3, sticky="ew", pady=5)
         settings_frame.columnconfigure(1, weight=1)
 
-        ttk.Label(settings_frame, text="Desired Units:").grid(row=0, column=0, sticky="e")
+        self.desired_units_label = ttk.Label(settings_frame, text="Desired Units:")
+        self.desired_units_label.grid(row=0, column=0, sticky="e")
         self.desired_amount_entry = ttk.Entry(settings_frame, width=15, justify="right")
         self.desired_amount_entry.grid(row=0, column=1, sticky="w")
 
+        # When kitted quantity is included, the target is entered as a difference:
+        # units already kitted versus the total units to build eventually.
+        self.kitted_already_label = ttk.Label(settings_frame, text="Earliest Fully Kitted Unit SN:")
+        self.kitted_already_label.grid(row=1, column=0, sticky="e")
+        self.kitted_already_entry = ttk.Entry(settings_frame, width=15, justify="right", state="disabled")
+        self.kitted_already_entry.grid(row=1, column=1, sticky="w")
+
+        self.total_desired_label = ttk.Label(settings_frame, text="Total Units Desired:")
+        self.total_desired_label.grid(row=2, column=0, sticky="e")
+        self.total_desired_entry = ttk.Entry(settings_frame, width=15, justify="right", state="disabled")
+        self.total_desired_entry.grid(row=2, column=1, sticky="w")
+        self._toggle_kitted_settings()
+
         self.include_cost = tk.BooleanVar()
-        ttk.Checkbutton(settings_frame, text="Include Cost", variable=self.include_cost).grid(row=1, column=1, sticky="w")
+        ttk.Checkbutton(settings_frame, text="Include Cost", variable=self.include_cost).grid(row=3, column=1, sticky="w")
 
         # ------------------ Output Frame ------------------
         output_frame = ttk.LabelFrame(mainframe, text="Output", padding=10)
@@ -203,6 +222,57 @@ class BuildableAssemblyWaspReportGenerator:
         folder_selected = filedialog.askdirectory()
         if folder_selected:
             self.output_folder.set(folder_selected)
+
+    def _toggle_kitted_settings(self):
+        """Enable the two-part desired-units input only when kitted quantity is included."""
+        use_kitted_fields = self.include_kitted.get()
+        entry_state = "normal" if use_kitted_fields else "disabled"
+        self.kitted_already_entry.configure(state=entry_state)
+        self.total_desired_entry.configure(state=entry_state)
+
+        if use_kitted_fields:
+            self.desired_units_label.grid_remove()
+            self.desired_amount_entry.grid_remove()
+            self.kitted_already_label.grid()
+            self.kitted_already_entry.grid()
+            self.total_desired_label.grid()
+            self.total_desired_entry.grid()
+        else:
+            self.desired_units_label.grid()
+            self.desired_amount_entry.grid()
+            self.kitted_already_label.grid_remove()
+            self.kitted_already_entry.grid_remove()
+            self.total_desired_label.grid_remove()
+            self.total_desired_entry.grid_remove()
+
+    def _read_desired_amount(self):
+        """Return the report target, validating the relevant settings fields."""
+        if self.include_kitted.get():
+            already_text = self.kitted_already_entry.get().strip()
+            total_text = self.total_desired_entry.get().strip()
+            if not already_text and not total_text:
+                return None
+            if not already_text or not total_text:
+                raise ValueError("Enter both kitted units already and total units desired.")
+            try:
+                already = int(already_text)
+                total = int(total_text)
+            except ValueError as exc:
+                raise ValueError("Desired unit values must be whole numbers.") from exc
+            if already < 0 or total < 0 or total < already:
+                raise ValueError("Total units desired must be greater than or equal to units already kitted.")
+            return total - already + 1 # need to be inclusive of the earliest kit still in stock
+
+        desired_text = self.desired_amount_entry.get().strip()
+        if not desired_text:
+            return None
+        try:
+            desired = int(desired_text)
+        except ValueError as exc:
+            raise ValueError("Desired units must be a whole number.") from exc
+        if desired < 0:
+            raise ValueError("Desired units cannot be negative.")
+        return desired
         
     # gets the type of unit that the user wants to filter for in the assembly list
     def get_unit_type(self):
@@ -427,7 +497,7 @@ class BuildableAssemblyWaspReportGenerator:
             "include_kitted":     self.include_kitted.get(),
             "include_assembled":  self.include_assembled.get(),
             "include_cost":       self.include_cost.get(),
-            "desired_amount":     int(self.desired_amount_entry.get()) if self.desired_amount_entry.get().strip() else None,
+            "desired_amount":     self._read_desired_amount(),
         }
 
     def get_active_preset_name(self):
@@ -469,11 +539,11 @@ class BuildableAssemblyWaspReportGenerator:
             output_dir = self.target_folder
 
         # make sure desired_amount is cast to int
-        desired_amount = self.desired_amount_entry.get().strip()
-        if desired_amount == "":
-            desired_amount = None
-        else:
-            desired_amount = int(desired_amount)
+        try:
+            desired_amount = self._read_desired_amount()
+        except ValueError as exc:
+            messagebox.showerror("Invalid desired units", str(exc))
+            return
 
         preset_name = self.get_active_preset_name() # get preset name if the preset is actually selected
 
@@ -558,9 +628,22 @@ class BuildableAssemblyWaspReportGenerator:
         self.include_kitted.set(p['include_kitted'])
         self.include_assembled.set(p['include_assembled'])
         self.include_cost.set(p['include_cost'])
+        self._toggle_kitted_settings()
+
+        # Presets currently store one desired amount. In kitted mode, treat that
+        # legacy target as a difference from zero already-kitted units.
         self.desired_amount_entry.delete(0, tk.END)
+        self.kitted_already_entry.configure(state="normal")
+        self.total_desired_entry.configure(state="normal")
+        self.kitted_already_entry.delete(0, tk.END)
+        self.total_desired_entry.delete(0, tk.END)
         if p['desired_amount'] is not None:
-            self.desired_amount_entry.insert(0, str(p['desired_amount']))
+            if p['include_kitted']:
+                self.kitted_already_entry.insert(0, "0")
+                self.total_desired_entry.insert(0, str(p['desired_amount']))
+            else:
+                self.desired_amount_entry.insert(0, str(p['desired_amount']))
+        self._toggle_kitted_settings()
 
     # wrapper for presets.delete_preset() function
     def delete_preset(self):
