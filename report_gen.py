@@ -28,7 +28,7 @@ def build_report_query(
               AND si.sitename = ANY(%s)
         ) """
     if include_kitted:
-        assembly_inclusion = assembly_inclusion + "OR root_item.locationcode LIKE ANY(%s) "
+        assembly_inclusion = assembly_inclusion + "OR (root_item.sitename = 'Lab' AND root_item.locationcode LIKE ANY(%s)) "
     if include_assembled:
         assembly_inclusion = assembly_inclusion + "OR root_item.category = ANY(%s) "
     cte = f"""
@@ -160,7 +160,7 @@ def build_report_query(
     assembled_exclusion_params = []
 
     if not include_kitted and not include_assembled: # intended behavior is to include assemblies even if they are in kit locations if assembled quantity is ticked but kitted quantity isn't
-        assembled_exclusions.append("ai.locationcode NOT LIKE ALL(%s)")
+        assembled_exclusions.append("NOT (ai.sitename = 'Lab' AND ai.locationcode LIKE ANY(%s))")
         assembled_exclusion_params.append(kit_patterns)
 
     if not include_inspection:
@@ -187,7 +187,7 @@ def build_report_query(
     # ----------------------------
 
 
-    # this multiplies the amount of each assembly al ready assembled by the amount of the item in its BOM
+    # this multiplies the amount of each assembly already assembled by the amount of the item in its BOM
     # in order to get the amount of each item that has already been put into a built assembly
     assembled_join = f"""
         LEFT JOIN (
@@ -270,7 +270,8 @@ def build_report_query(
         LEFT JOIN (
             SELECT waspnumber, SUM(totalavailable) AS totalavailable
             FROM items
-            WHERE locationcode LIKE ANY(%s)
+            WHERE sitename = 'Lab'
+              AND locationcode LIKE ANY(%s)
             GROUP BY waspnumber
         ) kit
             ON kit.waspnumber = comp_master.waspnumber
